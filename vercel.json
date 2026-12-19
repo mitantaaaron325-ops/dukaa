@@ -1,6 +1,9 @@
 {
   "cleanUrls": true,
-  "rewrites": [{ "source": "/b/:slug", "destination": "/b.html" }],
+  "rewrites": [
+    { "source": "/b/:slug", "destination": "/b.html" },
+    { "source": "/marque/:file", "destination": "/:file" }
+  ],
   "headers": [{
     "source": "/(.*)",
     "headers": [
