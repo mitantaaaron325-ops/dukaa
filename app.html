@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mon espace · Dukaa</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="/marque/dukaa-symbole.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=Schibsted+Grotesk:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/dukaa.css">
+</head>
+<body>
+<div id="app"><main class="narrow"><p class="mut">Chargement…</p></main></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="/shared.js"></script>
+<script>
+const sb=supabase.createClient(DUKAA.url,DUKAA.key);
+const app=document.getElementById('app'),$=(s,r=document)=>r.querySelector(s);
+let user,shop,view='home',flt='',chan;
+const DEV=Object.keys(SYM);
+const COLS=[['#0B6B4F','Malachite'],['#1F3A5F','Bleu nuit'],['#8E2B3A','Bordeaux'],['#C2571A','Orange'],['#6B4226','Cacao'],['#0F7C86','Turquoise'],['#3B4652','Ardoise'],['#9A6B00','Moutarde']];
+const toast=t=>{const d=document.createElement('div');d.className='toast';d.setAttribute('role','status');d.textContent=t;document.body.append(d);setTimeout(()=>d.remove(),4000)};
+const tr=m=>/Invalid login/i.test(m)?'E-mail ou mot de passe incorrect.':/already registered/i.test(m)?'Un compte existe déjà avec cet e-mail.':/at least|Password should/i.test(m)?'Le mot de passe doit avoir au moins 8 caractères.':/rate limit/i.test(m)?'Trop d’essais. Réessayez dans quelques minutes.':m;
+const slugify=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,24).replace(/-+$/,'');
+const waOk=v=>/^\+[1-9]\d{7,14}$/.test(v),WA_MSG='Entrez le numéro avec l’indicatif, par exemple +243970000000.';
+const logo='<a href="/"><img src="/marque/dukaa-logo.svg" height="34" alt="dukaa"></a>';
+
+async function boot(){
+  sb.auth.onAuthStateChange((ev)=>{
+    if(ev==='PASSWORD_RECOVERY')recoveryView();
+    if(ev==='SIGNED_OUT'){user=shop=null;if(chan)sb.removeChannel(chan);authView('in')}
+  });
+  const {data}=await sb.auth.getSession();
+  if(location.hash.includes('type=recovery'))return;
+  data.session?load(data.session.user):authView();
+}
+
+function authView(mode){
+  mode=mode||(location.hash==='#inscription'?'up':'in');const up=mode==='up';
+  app.innerHTML=`<main class="narrow">${logo}
+  <h1 class="t">${up?'Créer ma boutique':'Se connecter'}</h1>
+  <p class="mut">${up?'14 jours gratuits, sans carte bancaire.':'Retrouvez vos commandes.'}</p>
+  <form id="f"><label>E-mail<input name="email" type="email" autocomplete="email" required></label>
+  <label>Mot de passe<input name="pw" type="password" minlength="8" autocomplete="${up?'new-password':'current-password'}" required></label>
+  <p id="msg" class="err" role="alert"></p><button class="btn">${up?'Créer mon compte':'Me connecter'}</button></form>
+  <p><button class="lnk" id="sw">${up?'J’ai déjà un compte':'Créer un compte'}</button></p>
+  ${up?'':'<p><button class="lnk" id="fg">Mot de passe oublié</button></p>'}</main>`;
+  const msg=$('#msg');
+  $('#sw').onclick=()=>authView(up?'in':'up');
+  if(!up)$('#fg').onclick=async()=>{
+    const e=$('#f').email.value.trim();
+    if(!e){msg.className='err';msg.textContent='Entrez d’abord votre e-mail.';return}
+    const {error}=await sb.auth.resetPasswordForEmail(e,{redirectTo:location.origin+'/app'});
+    msg.className=error?'err':'ok';msg.textContent=error?tr(error.message):'Un lien vient d’être envoyé à votre e-mail.';
+  };
+  $('#f').onsubmit=async ev=>{
+    ev.preventDefault();const b=$('#f button.btn');b.disabled=true;msg.textContent='';msg.className='err';
+    const email=ev.target.email.value.trim(),password=ev.target.pw.value;
+    const r=up?await sb.auth.signUp({email,password}):await sb.auth.signInWithPassword({email,password});
+    b.disabled=false;
+    if(r.error){msg.textContent=tr(r.error.message);return}
+    if(r.data.session)load(r.data.session.user);
+    else{msg.className='ok';msg.textContent='Compte créé. Ouvrez le lien reçu par e-mail, puis connectez-vous.'}
+  };
+}
+
+function recoveryView(){
+  app.innerHTML=`<main class="narrow">${logo}<h1 class="t">Nouveau mot de passe</h1>
+  <form id="f"><label>Mot de passe<input name="pw" type="password" minlength="8" autocomplete="new-password" required></label>
+  <p id="msg" class="err" role="alert"></p><button class="btn">Enregistrer</button></form></main>`;
+  $('#f').onsubmit=async e=>{
+    e.preventDefault();
+    const {error}=await sb.auth.updateUser({password:e.target.pw.value});
+    if(error){$('#msg').textContent=tr(error.message);return}
+    history.replaceState(null,'',location.pathname);
+    const {data}=await sb.auth.getSession();load(data.session.user);
+  };
+}
+
+async function load(u){
+  user=u;
+  const {data,error}=await sb.from('boutiques').select('*').eq('proprietaire',u.id).maybeSingle();
+  if(error){app.innerHTML='<main class="narrow"><p class="err">Impossible de charger votre boutique. Vérifiez votre connexion, puis rechargez la page.</p></main>';return}
+  shop=data;shop?dash():wizard();
+}
+
+function wizard(){
+  app.innerHTML=`<main class="narrow">${logo}<h1 class="t">Votre boutique en 3 champs</h1>
+  <form id="f"><label>Nom de la boutique<input name="nom" maxlength="80" required></label>
+  <label>Numéro WhatsApp<input name="wa" type="tel" placeholder="+243970000000" required><small>Avec l’indicatif du pays. Vous recevrez les commandes sur ce numéro.</small></label>
+  <label>Devise<select name="dev">${DEV.map(d=>`<option ${d==='CDF'?'selected':''}>${d}</option>`).join('')}</select></label>
+  <p id="msg" class="err" role="alert"></p><button class="btn">Créer ma boutique</button></form></main>`;
+  $('#f').onsubmit=async e=>{
+    e.preventDefault();const f=e.target,msg=$('#msg'),b=$('#f button.btn');msg.textContent='';
+    const wa=normTel(f.wa.value);if(!waOk(wa)){msg.textContent=WA_MSG;return}
+    b.disabled=true;
+    let base=slugify(f.nom.value);if(base.length<3)base='boutique';
+    let slug=base,r;
+    for(let i=0;i<4;i++){
+      r=await sb.from('boutiques').insert({slug,nom:f.nom.value.trim(),whatsapp:wa,devise:f.dev.value}).select().single();
+      if(!r.error||r.error.code!=='23505')break;
+      if(/proprietaire/.test(r.error.message)){load(user);return}
+      slug=base.slice(0,26)+'-'+Math.random().toString(36).slice(2,5);
+    }
+    b.disabled=false;
+    if(r.error){msg.textContent='Création impossible : '+r.error.message;return}
+    shop=r.data;view='home';dash();toast('Votre boutique est créée.');
+  };
+}
+
+function dash(){
+  const tabs=[['home','Vue d’ensemble'],['orders','Commandes'],['products','Produits'],['shop','Ma boutique'],['sub','Abonnement']];
+  app.innerHTML=`<header class="top"><a href="/"><img src="/marque/dukaa-symbole.svg" width="32" height="32" alt="dukaa"></a><strong>${esc(shop.nom)}</strong><button class="lnk" id="out">Déconnexion</button></header>
+  <nav class="tabs" aria-label="Menu">${tabs.map(([k,t])=>`<button data-v="${k}">${t}</button>`).join('')}</nav><main id="v" class="wide"></main>`;
+  $('#out').onclick=()=>sb.auth.signOut();
+  document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>go(b.dataset.v));
+  if(chan)sb.removeChannel(chan);
+  chan=sb.channel('cmd').on('postgres_changes',{event:'INSERT',schema:'public',table:'commandes',filter:'boutique_id=eq.'+shop.id},p=>{
+    toast('Nouvelle commande '+p.new.numero+' : '+money(p.new.total,shop.devise));
+    if(view==='home'||view==='orders')go(view);
+  }).subscribe();
+  go(view);
+}
+
+async function go(v){
+  view=v;
+  document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-current',b.dataset.v===v));
+  const el=$('#v');el.innerHTML='<p class="mut">Chargement…</p>';
+  await({home:vHome,orders:vOrders,products:vProducts,shop:vShop,sub:vSub}[v])(el);
+}
+
+const row=o=>`<div class="card row"><span class="mono">${esc(o.numero)}</span><span>${esc(o.client_nom)}</span><b class="num">${money(o.total,shop.devise)}</b><span class="tag s-${esc(o.statut)}">${STAT[o.statut]}</span></div>`;
+
+async function vHome(el){
+  const s=new Date();s.setHours(0,0,0,0);s.setDate(s.getDate()-6);
+  const r=await sb.from('commandes').select('numero,client_nom,total,statut,created_at').eq('boutique_id',shop.id).gte('created_at',s.toISOString()).order('created_at',{ascending:false}).limit(1000);
+  if(r.error){el.innerHTML='<p class="err">Impossible de charger les commandes.</p>';return}
+  const ok=r.data.filter(o=>o.statut!=='annulee'),days=[];
+  for(let i=0;i<7;i++){const d=new Date(s);d.setDate(s.getDate()+i);days.push({d,t:0,n:0})}
+  ok.forEach(o=>{const k=Math.floor((new Date(o.created_at)-s)/864e5);if(days[k]){days[k].t+=o.total;days[k].n++}});
+  const today=days[6],sum=ok.reduce((a,o)=>a+o.total,0),avg=ok.length?sum/ok.length:0,max=Math.max(...days.map(d=>d.t),1);
+  const bars=days.map((d,i)=>{const h=Math.round(d.t/max*64);return `<g><title>${esc(d.d.toLocaleDateString('fr-FR',{weekday:'long'}))} : ${money(d.t,shop.devise)}</title><rect x="${i*42+8}" y="${72-h}" width="30" height="${Math.max(h,2)}" rx="4" fill="currentColor"/><text x="${i*42+23}" y="92" font-size="12" text-anchor="middle" fill="currentColor" opacity=".6">${esc(d.d.toLocaleDateString('fr-FR',{weekday:'narrow'}))}</text></g>`}).join('');
+  el.innerHTML=`<h1 class="t">Vue d’ensemble</h1>
+  <div class="stats"><div class="card"><small>Commandes aujourd’hui</small><b class="num">${today.n}</b></div><div class="card"><small>Ventes aujourd’hui</small><b class="num">${money(today.t,shop.devise)}</b></div><div class="card"><small>Panier moyen, 7 jours</small><b class="num">${money(avg,shop.devise)}</b></div></div>
+  <section class="card"><h2>Ventes des 7 derniers jours</h2><svg viewBox="0 0 300 100" role="img" aria-label="Ventes des 7 derniers jours" style="width:100%;max-width:420px;color:var(--c)">${bars}</svg></section>
+  <h2 style="margin-top:24px">Dernières commandes</h2>
+  ${r.data.length?r.data.slice(0,5).map(row).join(''):'<p class="mut">Aucune commande pour le moment. Partagez le lien de votre boutique pour recevoir la première.</p><button class="btn" id="gs">Voir mon lien</button>'}`;
+  const g=$('#gs');if(g)g.onclick=()=>go('shop');
+}
+
+const card=o=>`<article class="card"><div class="row"><span class="mono">${esc(o.numero)}</span><span class="tag s-${esc(o.statut)}">${STAT[o.statut]}</span></div>
+<p><strong>${esc(o.client_nom)}</strong><br><a href="tel:${esc(o.client_tel)}">${esc(o.client_tel)}</a>${o.adresse?'<br>'+esc(o.adresse):''}</p>
+<ul>${o.articles.map(a=>`<li>${esc(a.qte)} x ${esc(a.nom)}</li>`).join('')}</ul>${o.note?`<p class="mut">Note : ${esc(o.note)}</p>`:''}
+<div class="row"><b class="num">${money(o.total,shop.devise)}</b><small>${esc(new Date(o.created_at).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'}))}</small></div>
+<div class="acts">${[['en_preparation','En préparation'],['livree','Livrée'],['annulee','Annulée']].map(([k,t])=>`<button class="btn alt" data-id="${esc(o.id)}" data-s="${k}" ${o.statut===k?'disabled':''}>${t}</button>`).join('')}</div></article>`;
+
+async function vOrders(el){
+  const r=await sb.from('commandes').select('*').eq('boutique_id',shop.id).order('created_at',{ascending:false}).limit(200);
+  if(r.error){el.innerHTML='<p class="err">Impossible de charger les commandes.</p>';return}
+  const draw=()=>{
+    const l=r.data.filter(o=>!flt||o.statut===flt);
+    el.innerHTML=`<h1 class="t">Commandes</h1><label>Statut<select id="flt"><option value="">Toutes</option>${Object.entries(STAT).map(([k,v])=>`<option value="${k}" ${flt===k?'selected':''}>${v}</option>`).join('')}</select></label>`+(l.length?l.map(card).join(''):'<p class="mut">Aucune commande dans cette liste.</p>');
+    $('#flt').onchange=e=>{flt=e.target.value;draw()};
+    el.querySelectorAll('[data-s]').forEach(b=>b.onclick=async()=>{
+      b.disabled=true;
+      const u=await sb.from('commandes').update({statut:b.dataset.s}).eq('id',b.dataset.id);
+      if(u.error){toast('Statut non modifié. Réessayez.');b.disabled=false;return}
+      go('orders');
+    });
+  };
+  draw();
+}
+
+async function upload(file){
+  if(!file||!file.size)return null;
+  if(file.size>5242880)throw new Error('La photo dépasse 5 Mo.');
+  const ext={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'}[file.type];
+  if(!ext)throw new Error('Formats acceptés : JPG, PNG ou WebP.');
+  const path=`${user.id}/${crypto.randomUUID()}.${ext}`;
+  const u=await sb.storage.from('produits').upload(path,file,{contentType:file.type});
+  if(u.error)throw new Error('Envoi de la photo impossible. Réessayez.');
+  return sb.storage.from('produits').getPublicUrl(path).data.publicUrl;
+}
+
+async function vProducts(el,edit){
+  const r=await sb.from('produits').select('*').eq('boutique_id',shop.id).order('ordre').order('created_at');
+  if(r.error){el.innerHTML='<p class="err">Impossible de charger les produits.</p>';return}
+  const L=r.data,p=edit?L.find(x=>x.id===edit):null;
+  el.innerHTML=`<h1 class="t">Produits</h1><form id="pf" class="card"><h2>${p?'Modifier le produit':'Ajouter un produit'}</h2>
+  <label>Nom<input name="nom" maxlength="120" required value="${esc(p?.nom)}"></label>
+  <label>Prix en ${esc(shop.devise)}<input name="prix" type="number" min="0" step="1" inputmode="numeric" required value="${p?p.prix:''}"><small>Un nombre entier, sans virgule.</small></label>
+  <label>Catégorie<input name="cat" maxlength="60" value="${esc(p?.categorie)}"></label>
+  <label>Description<textarea name="desc" maxlength="1000" rows="2">${esc(p?.description)}</textarea></label>
+  <label>Photo<input name="photo" type="file" accept="image/jpeg,image/png,image/webp"><small>JPG, PNG ou WebP, 5 Mo au maximum.</small></label>
+  <p id="msg" class="err" role="alert"></p><div class="acts"><button class="btn">Enregistrer</button>${p?'<button type="button" class="btn alt" id="cx">Annuler</button>':''}</div></form>
+  ${L.length?L.map(x=>`<div class="card prod ${x.actif?'':'off'}">${x.photo_url?`<img src="${esc(x.photo_url)}" alt="" loading="lazy">`:'<span class="ph"></span>'}<div><strong>${esc(x.nom)}</strong><br><span class="num">${money(x.prix,shop.devise)}</span>${x.actif?'':' (masqué)'}</div>
+  <div class="acts"><button class="btn alt" data-e="${esc(x.id)}">Modifier</button><button class="btn alt" data-t="${esc(x.id)}">${x.actif?'Masquer':'Afficher'}</button><button class="btn alt" data-d="${esc(x.id)}">Supprimer</button></div></div>`).join(''):'<p class="mut">Aucun produit. Ajoutez le premier ci-dessus.</p>'}`;
+  if(p)$('#cx').onclick=()=>vProducts(el);
+  $('#pf').onsubmit=async e=>{
+    e.preventDefault();const f=e.target,msg=$('#msg'),b=$('#pf button.btn');msg.textContent='';b.disabled=true;
+    try{
+      const photo=await upload(f.photo.files[0]);
+      const d={nom:f.nom.value.trim(),prix:Math.round(Number(f.prix.value)),categorie:f.cat.value.trim()||null,description:f.desc.value.trim()||null};
+      if(photo)d.photo_url=photo;
+      const q=p?sb.from('produits').update(d).eq('id',p.id):sb.from('produits').insert({...d,boutique_id:shop.id});
+      const w=await q;if(w.error)throw new Error('Enregistrement impossible : '+w.error.message);
+      toast('Produit enregistré.');vProducts(el);
+    }catch(err){msg.textContent=err.message;b.disabled=false}
+  };
+  el.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>{vProducts(el,b.dataset.e);scrollTo(0,0)});
+  el.querySelectorAll('[data-t]').forEach(b=>b.onclick=async()=>{const x=L.find(y=>y.id===b.dataset.t);await sb.from('produits').update({actif:!x.actif}).eq('id',x.id);vProducts(el)});
+  el.querySelectorAll('[data-d]').forEach(b=>b.onclick=async()=>{if(!confirm('Supprimer ce produit ? Cette action est définitive.'))return;await sb.from('produits').delete().eq('id',b.dataset.d);vProducts(el)});
+}
+
+function vShop(el){
+  let col=shop.theme_couleur,mode=shop.theme_mode;
+  const url=`${location.origin}/b/${shop.slug}`;
+  el.innerHTML=`<h1 class="t">Ma boutique</h1>
+  <section class="card"><h2>Votre lien</h2><p class="mono brk">${esc(url)}</p>
+  <div class="acts"><button class="btn" id="cp">Copier</button><a class="btn alt" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent('Commandez chez '+shop.nom+' : '+url)}">Partager sur WhatsApp</a></div>
+  <div id="qr" class="acts" style="align-items:center"></div></section>
+  <form id="sf" class="card"><h2>Réglages</h2>
+  <label>Nom<input name="nom" maxlength="80" required value="${esc(shop.nom)}"></label>
+  <label>Description<textarea name="desc" maxlength="500" rows="2">${esc(shop.description)}</textarea></label>
+  <label>Ville<input name="ville" maxlength="80" value="${esc(shop.ville)}"></label>
+  <label>Numéro WhatsApp<input name="wa" type="tel" required value="${esc(shop.whatsapp)}"></label>
+  <label>Devise<select name="dev">${DEV.map(d=>`<option ${d===shop.devise?'selected':''}>${d}</option>`).join('')}</select></label>
+  <label>Logo<input name="logo" type="file" accept="image/jpeg,image/png,image/webp">${shop.logo_url?`<small>Un logo est déjà enregistré. Choisissez un fichier pour le remplacer.</small>`:''}</label>
+  <fieldset><legend>Couleur de la boutique</legend>${COLS.map(([h,n])=>`<label class="sw"><input type="radio" name="col" value="${h}" ${h===col?'checked':''}><span style="background:${h}" title="${n}"></span></label>`).join('')}</fieldset>
+  <fieldset><legend>Affichage</legend><label style="margin:6px 0"><input type="radio" name="mode" value="clair" ${mode==='clair'?'checked':''} style="display:inline;width:auto;min-height:0;margin:0 8px 0 0">Clair</label><label style="margin:6px 0"><input type="radio" name="mode" value="sombre" ${mode==='sombre'?'checked':''} style="display:inline;width:auto;min-height:0;margin:0 8px 0 0">Sombre</label></fieldset>
+  <div id="pv" class="pv"><small>Aperçu</small><h3 id="pvn"></h3><p class="mut" style="margin:4px 0 12px">Vos produits apparaissent ici.</p><span class="btn" style="pointer-events:none">Commander sur WhatsApp</span></div>
+  <p id="msg" class="err" role="alert"></p><button class="btn">Enregistrer</button></form>`;
+  const f=$('#sf'),pv=()=>{const e=$('#pv');e.style.setProperty('--c',col);e.classList.toggle('dark',mode==='sombre');$('#pvn').textContent=f.nom.value||shop.nom};
+  pv();f.oninput=()=>{col=f.col.value;mode=f.mode.value;pv()};
+  $('#cp').onclick=()=>navigator.clipboard.writeText(url).then(()=>toast('Lien copié.'),()=>toast('Copie impossible. Sélectionnez le lien à la main.'));
+  try{const q=qrcode(0,'M');q.addData(url);q.make();$('#qr').innerHTML=`<img alt="QR code de votre boutique" width="140" height="140" src="${q.createDataURL(6,6)}"><a class="btn alt" download="dukaa-${esc(shop.slug)}.gif" href="${q.createDataURL(12,12)}">Télécharger le QR code</a>`}catch(_){}
+  f.onsubmit=async e=>{
+    e.preventDefault();const msg=$('#msg'),b=$('#sf button.btn');msg.textContent='';
+    const wa=normTel(f.wa.value);if(!waOk(wa)){msg.textContent=WA_MSG;return}
+    b.disabled=true;
+    try{
+      const logoUrl=await upload(f.logo.files[0]);
+      const d={nom:f.nom.value.trim(),description:f.desc.value.trim()||null,ville:f.ville.value.trim()||null,whatsapp:wa,devise:f.dev.value,theme_couleur:col,theme_mode:mode};
+      if(logoUrl)d.logo_url=logoUrl;
+      const u=await sb.from('boutiques').update(d).eq('id',shop.id).select().single();
+      if(u.error)throw new Error('Enregistrement impossible : '+u.error.message);
+      shop=u.data;$('.top strong').textContent=shop.nom;toast('Réglages enregistrés.');
+    }catch(err){msg.textContent=err.message}
+    b.disabled=false;
+  };
+}
+
+function vSub(el){
+  const end=new Date(Math.max(new Date(shop.essai_jusqu_au),shop.paye_jusqu_au?new Date(shop.paye_jusqu_au):0));
+  const days=Math.ceil((end-Date.now())/864e5),paid=shop.paye_jusqu_au&&new Date(shop.paye_jusqu_au)>=new Date(shop.essai_jusqu_au);
+  const txt=encodeURIComponent(`Bonjour, je veux payer l’abonnement Dukaa (10 $ par mois). Boutique : ${shop.nom}. E-mail : ${user.email}`);
+  el.innerHTML=`<h1 class="t">Abonnement</h1><section class="card">
+  ${days>0?`<p><b class="num" style="font-size:26px">${days} jour${days>1?'s':''}</b> restant${days>1?'s':''} ${paid?'sur votre abonnement':'sur votre essai gratuit'}, jusqu’au ${esc(end.toLocaleDateString('fr-FR',{dateStyle:'long'}))}.</p>`
+  :`<p><b>Votre abonnement est terminé.</b> Votre boutique ne prend plus de nouvelles commandes. Vos produits et vos commandes sont conservés.</p>`}
+  <p class="mut">10 $ par mois. Vous payez par WhatsApp : nous ne prenons aucun paiement en ligne.</p>
+  <a class="btn" target="_blank" rel="noopener" href="https://wa.me/${DUKAA.wa}?text=${txt}">Payer mon abonnement</a></section>`;
+}
+boot();
+</script>
+</body>
+</html>
