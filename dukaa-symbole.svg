@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="dukaa">
+<path d="M20 27C20 9 44 9 44 27" fill="none" stroke="#0B6B4F" stroke-width="4.5" stroke-linecap="round"/>
+<path d="M9 26h46l-6.2 28.2a3 3 0 0 1-2.9 2.3H18.1a3 3 0 0 1-2.9-2.3z" fill="#0B6B4F"/>
+<g fill="none" stroke-width="2.4" stroke-linecap="round"><path d="M14 34h36M18 50h28M26 28v4M38 28v4M20 36v4M32 36v4M44 36v4M26 44v4M38 44v4" stroke="#F6F1E9"/><path d="M16 42h32" stroke="#F2A93B"/></g>
+</svg>
